@@ -182,6 +182,19 @@ $('move').onclick = () => setMode(false);
 $('undo').onclick = () => { strokes.pop(); lines.pop()?.remove(); refresh(); save(); };
 $('clear').onclick = () => { strokes.length = 0; lines.splice(0).forEach(l => l.remove()); refresh(); save(); };
 $('locate').onclick = () => map.locate({ setView: true, maxZoom: 16 });
+
+// Repère : point bleu, entouré d'un cercle indiquant la précision de la localisation.
+const here = L.layerGroup([
+  L.circle([0, 0], { radius: 1, color: '#1769d2', weight: 1, fillOpacity: .15, interactive: false }),
+  L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#1769d2', fillOpacity: 1, interactive: false })
+]);
+map.on('locationfound', e => {
+  const [area, dot] = here.getLayers();
+  area.setLatLng(e.latlng).setRadius(e.accuracy);
+  dot.setLatLng(e.latlng);
+  here.addTo(map);
+  $('hint').textContent = `Vous êtes ici, à ${format(e.accuracy)} près.`;
+});
 map.on('locationerror', () => { $('hint').textContent = "Position indisponible : autorisez la localisation dans le navigateur."; });
 map.on('moveend', save);
 
