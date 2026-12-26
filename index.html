@@ -51,7 +51,7 @@
     <button id="move" aria-pressed="false">Déplacer</button>
     <button id="undo">Annuler</button>
     <button id="clear">Effacer</button>
-    <button id="locate">Ma position</button>
+    <button id="locate" aria-pressed="false">Ma position</button>
     <button id="install" hidden>Installer</button>
   </div>
 </div>
@@ -181,7 +181,12 @@ $('draw').onclick = () => setMode(true);
 $('move').onclick = () => setMode(false);
 $('undo').onclick = () => { strokes.pop(); lines.pop()?.remove(); refresh(); save(); };
 $('clear').onclick = () => { strokes.length = 0; lines.splice(0).forEach(l => l.remove()); refresh(); save(); };
-$('locate').onclick = () => map.locate({ setView: true, maxZoom: 16 });
+$('locate').onclick = () => {
+  if (!map.hasLayer(here)) return map.locate({ setView: true, maxZoom: 16 });
+  here.remove();
+  $('locate').setAttribute('aria-pressed', false);
+  refresh();
+};
 
 // Repère : point bleu, entouré d'un cercle indiquant la précision de la localisation.
 const here = L.layerGroup([
@@ -193,6 +198,7 @@ map.on('locationfound', e => {
   area.setLatLng(e.latlng).setRadius(e.accuracy);
   dot.setLatLng(e.latlng);
   here.addTo(map);
+  $('locate').setAttribute('aria-pressed', true);
   $('hint').textContent = `Vous êtes ici, à ${format(e.accuracy)} près.`;
 });
 map.on('locationerror', () => { $('hint').textContent = "Position indisponible : autorisez la localisation dans le navigateur."; });
