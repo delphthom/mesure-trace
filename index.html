@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mesure de tracé</title>
+<meta name="description" content="Dessinez un tracé sur la carte et lisez sa distance.">
+<meta name="theme-color" content="#0b5563">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icones/icone-192.png">
+<link rel="apple-touch-icon" href="icones/icone-180.png">
+<meta name="apple-mobile-web-app-title" content="Mesure tracé">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font: 16px/1.4 system-ui, sans-serif; color: #17252b; }
+  #map { flex: 1; min-height: 0; -webkit-user-select: none; user-select: none; }
+  #map.drawing, #map.drawing .leaflet-interactive { cursor: crosshair; }
+  #map.drawing { touch-action: none; }
+  #bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    background: #fff; border-top: 1px solid #cbd5d9;
+  }
+  #distance { font-size: 30px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  #hint { font-size: 14px; color: #52646c; }
+  #readout { flex: 1 1 240px; }
+  #tools { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    font: inherit; min-height: 44px; padding: 0 14px; border-radius: 6px;
+    border: 1px solid #9fb0b7; background: #fff; color: inherit; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #eef3f5; }
+  button[hidden] { display: none; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible { outline: 3px solid #e0912f; outline-offset: 1px; }
+  button[aria-pressed="true"], button[aria-pressed="true"]:hover { background: #0b5563; border-color: #0b5563; color: #fff; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="bar">
+  <div id="readout">
+    <div id="distance">0 m</div>
+    <div id="hint" role="status"></div>
+  </div>
+  <div id="tools">
+    <button id="draw" aria-pressed="true">Tracer</button>
+    <button id="move" aria-pressed="false">Déplacer</button>
+    <button id="undo">Annuler</button>
+    <button id="clear">Effacer</button>
+    <button id="locate">Ma position</button>
+    <button id="install" hidden>Installer</button>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+const $ = id => document.getElementById(id);
+const STORE = 'mesure-trace';
+const SMOOTH_PX = 2;   // tolérance de lissage du tremblement de la main
+const JOIN_PX = 25;    // un trait commencé près de la fin du précédent s'y raccorde
+
+// ---------- Carte ----------
+const ign = (layer, format, maxNativeZoom) => L.tileLayer(
+  'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&STYLE=normal' +
+  `&TILEMATRIXSET=PM&LAYER=${layer}&FORMAT=${format}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`,
+  { maxZoom: 20, maxNativeZoom, attribution: '© IGN – Géoplateforme' });
+
+const layers = {
+  'Plan IGN (France)': ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png', 19),
+  'Photo aérienne (France)': ign('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg', 19),
+  'OpenStreetMap (monde)': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 20, maxNativeZoom: 19, attribution: '© les contributeurs OpenStreetMap' })
+};
+
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(STORE)) || {}; } catch {}
+
+const map = L.map('map', { boxZoom: false }).setView(saved.center || [46.6, 2.4], saved.zoom || 6);
+layers['Plan IGN (France)'].addTo(map);
+L.control.layers(layers).addTo(map);
+L.control.scale({ imperial: false }).addTo(map);
+
+// ---------- Mesure ----------
+const strokes = (saved.strokes || []).map(pts => pts.map(p => L.latLng(p)));
+const lines = [];
+let current = null, currentLine = null, pointerId = null, drawing = true;
+const touches = new Set();
+
+const length = pts => pts.reduce((sum, p, i) => i ? sum + map.distance(pts[i - 1], p) : 0, 0);
+const format = m => m < 1000
+  ? `${Math.round(m)} m`
+  : `${(m / 1000).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`;
+const smooth = pts => L.LineUtil
+  .simplify(pts.map(p => map.latLngToLayerPoint(p)), SMOOTH_PX)
+  .map(p => map.layerPointToLatLng(p));
+const addLine = pts => L.polyline(pts, { color: '#d02f4b', weight: 5, opacity: .9, interactive: false, smoothFactor: 0 }).addTo(map);
+
+function refresh() {
+  const live = current ? length(smooth(current)) : 0;
+  $('distance').textContent = format(strokes.reduce((s, p) => s + length(p), live));
+  $('undo').disabled = $('clear').disabled = !strokes.length;
+  $('hint').textContent = !drawing
+    ? 'Déplacez la carte, puis revenez sur « Tracer ».'
+    : strokes.length
+      ? `${strokes.length} trait${strokes.length > 1 ? 's' : ''}. Repartez du bout du dernier trait pour le prolonger.`
+      : 'Dessinez sur la carte. Zoomez pour plus de précision.';
+}
+
+function save() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify({
+      center: map.getCenter(), zoom: map.getZoom(),
+      strokes: strokes.map(s => s.map(p => [p.lat, p.lng]))
+    }));
+  } catch {}
+}
+
+function setMode(on) {
+  drawing = on;
+  $('draw').setAttribute('aria-pressed', on);
+  $('move').setAttribute('aria-pressed', !on);
+  $('map').classList.toggle('drawing', on);
+  map.dragging[on ? 'disable' : 'enable']();
+  map.doubleClickZoom[on ? 'disable' : 'enable']();
+  refresh();
+}
+
+// ---------- Tracé (souris, doigt, stylet) ----------
+function cancelStroke() {
+  if (currentLine) currentLine.remove();
+  current = currentLine = pointerId = null;
+  refresh();
+}
+
+const el = $('map');
+el.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch') touches.add(e.pointerId);
+  if (!drawing || e.target.closest('.leaflet-control')) return;
+  if (touches.size > 1) return cancelStroke();      // deux doigts : zoom, pas de tracé
+  if (e.button !== 0 || current) return;
+  pointerId = e.pointerId;
+  el.setPointerCapture(pointerId);
+  const start = map.mouseEventToLatLng(e);
+  const last = strokes.length && strokes[strokes.length - 1].at(-1);
+  const joins = last && map.latLngToLayerPoint(last).distanceTo(map.latLngToLayerPoint(start)) <= JOIN_PX;
+  current = joins ? [last, start] : [start];
+  currentLine = addLine(current);
+});
+el.addEventListener('pointermove', e => {
+  if (!current || e.pointerId !== pointerId) return;
+  const p = map.mouseEventToLatLng(e);
+  current.push(p);
+  currentLine.addLatLng(p);
+  refresh();
+});
+// Sans cela, le navigateur sélectionne du texte et interrompt le tracé suivant.
+el.addEventListener("mousedown", e => { if (drawing && !e.target.closest(".leaflet-control")) e.preventDefault(); });
+function endPointer(e) {
+  touches.delete(e.pointerId);
+  if (!current || e.pointerId !== pointerId) return;
+  if (e.type === 'pointercancel') return cancelStroke();
+  const pts = smooth(current);
+  const px = pts.map(p => map.latLngToLayerPoint(p));
+  const moved = px.some(p => p.distanceTo(px[0]) > 3);
+  cancelStroke();
+  if (!moved) return;                               // simple clic
+  strokes.push(pts);
+  lines.push(addLine(pts));
+  refresh(); save();
+}
+window.addEventListener('pointerup', endPointer);
+window.addEventListener('pointercancel', endPointer);
+
+// ---------- Boutons ----------
+$('draw').onclick = () => setMode(true);
+$('move').onclick = () => setMode(false);
+$('undo').onclick = () => { strokes.pop(); lines.pop()?.remove(); refresh(); save(); };
+$('clear').onclick = () => { strokes.length = 0; lines.splice(0).forEach(l => l.remove()); refresh(); save(); };
+$('locate').onclick = () => map.locate({ setView: true, maxZoom: 16 });
+map.on('locationerror', () => { $('hint').textContent = "Position indisponible : autorisez la localisation dans le navigateur."; });
+map.on('moveend', save);
+
+strokes.forEach(s => lines.push(addLine(s)));
+setMode(true);
+
+// ---------- Installation ----------
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
+
+let installPrompt = null;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isInstalled = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+if (isIOS && !isInstalled) $('install').hidden = false;   // iOS n'a pas d'invite automatique
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  installPrompt = e;
+  $('install').hidden = false;
+});
+window.addEventListener('appinstalled', () => { $('install').hidden = true; });
+$('install').onclick = async () => {
+  if (!installPrompt) {
+    $('hint').textContent = "Touchez Partager, puis « Sur l'écran d'accueil ».";
+    return;
+  }
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  $('install').hidden = true;
+};
+</script>
+</body>
+</html>
