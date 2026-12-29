@@ -37,6 +37,29 @@
   button:disabled { opacity: .45; cursor: default; }
   button:focus-visible { outline: 3px solid #e0912f; outline-offset: 1px; }
   button[aria-pressed="true"], button[aria-pressed="true"]:hover { background: #0b5563; border-color: #0b5563; color: #fff; }
+  /* Grand écran : tous les boutons sur une ligne. Smartphone : volet à tirer vers le haut. */
+  #handle { display: none; }
+  #main, #more { display: contents; }
+  @media (max-width: 600px), (max-height: 500px) {
+    #bar { gap: 0 20px; padding-top: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
+    #handle { display: block; flex: 1 0 100%; min-height: 28px; padding: 0; border: 0; }
+    #handle, #handle:hover:not(:disabled) { background: none; }
+    #handle::before {
+      content: ''; display: block; width: 44px; height: 5px; margin: auto;
+      border-radius: 3px; background: #9fb0b7;
+    }
+    #tools { flex: 1 1 320px; display: block; }
+    #main, #more { display: grid; gap: 8px; }
+    #main { grid-template-columns: repeat(3, 1fr); margin-top: 8px; }
+    #more {
+      grid-template-columns: repeat(2, 1fr); height: 0; overflow: hidden; visibility: hidden;
+      transition: height .2s ease-out, visibility .2s;
+    }
+    #more::before { content: ''; grid-column: 1 / -1; }   /* crée l'espace sous la première ligne */
+    #more button:focus-visible { outline-offset: -3px; }
+    #bar.open #more { height: var(--full); visibility: visible; }
+    #bar.dragging #more { height: var(--drag); visibility: visible; transition: none; }
+  }
   dialog {
     width: min(480px, calc(100vw - 24px)); max-height: 85dvh; padding: 20px;
     border: 0; border-radius: 10px; color: inherit;
@@ -65,19 +88,24 @@
 <body>
 <div id="map"></div>
 <div id="bar">
+  <button id="handle" aria-expanded="false" aria-controls="more" aria-label="Autres boutons"></button>
   <div id="readout">
     <div id="distance">0 m</div>
     <div id="hint" role="status"></div>
   </div>
   <div id="tools">
+    <div id="main">
     <button id="draw" aria-pressed="true">Tracer</button>
     <button id="move" aria-pressed="false">Déplacer</button>
     <button id="undo">Annuler</button>
+    </div>
+    <div id="more">
     <button id="clear">Effacer</button>
     <button id="save">Enregistrer</button>
     <button id="library">Mes tracés</button>
     <button id="locate" aria-pressed="false">Ma position</button>
     <button id="install" hidden>Installer</button>
+    </div>
   </div>
 </div>
 
@@ -462,6 +490,52 @@ $('file').onchange = async () => {
 
 strokes.forEach(s => lines.push(addLine(s)));
 setMode(true);
+
+// ---------- Volet des autres boutons (smartphone) ----------
+const bar = $('bar');
+const isPhone = matchMedia('(max-width: 600px), (max-height: 500px)');
+let drag = null, dragged = false;
+
+function setSheet(open) {
+  bar.style.setProperty('--full', $('more').scrollHeight + 'px');
+  bar.classList.toggle('open', open);
+  $('handle').setAttribute('aria-expanded', open);
+}
+$('handle').onclick = () => setSheet(!bar.classList.contains('open'));
+$('more').addEventListener('click', e => { if (e.target.closest('button')) setSheet(false); });
+
+bar.addEventListener('pointerdown', e => {
+  dragged = false;
+  if (!isPhone.matches || drag || e.button !== 0) return;
+  drag = { id: e.pointerId, y: e.clientY, last: e.clientY, up: false, from: $('more').offsetHeight, full: $('more').scrollHeight };
+});
+bar.addEventListener('pointermove', e => {
+  if (drag?.id !== e.pointerId) return;
+  if (!dragged) {
+    if (Math.abs(e.clientY - drag.y) < 8) return;       // simple appui
+    dragged = true;
+    bar.setPointerCapture(e.pointerId);
+    bar.classList.add('dragging');
+  }
+  // Sens du geste, sans tenir compte des tremblements au moment de lever le doigt.
+  if (Math.abs(e.clientY - drag.last) >= 5) { drag.up = e.clientY < drag.last; drag.last = e.clientY; }
+  const height = Math.max(0, Math.min(drag.full, drag.from + drag.y - e.clientY));
+  bar.style.setProperty('--drag', height + 'px');
+});
+function endDrag(e) {
+  if (drag?.id !== e.pointerId) return;
+  if (dragged) { setSheet(drag.up); bar.classList.remove('dragging'); }
+  drag = null;
+}
+window.addEventListener('pointerup', endDrag);
+window.addEventListener('pointercancel', endDrag);
+// Un glissement qui finit sur un bouton ne doit pas l'actionner.
+bar.addEventListener('click', e => {
+  if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; }
+}, true);
+
+// La carte change de hauteur avec le volet.
+new ResizeObserver(() => map.invalidateSize({ pan: false, debounceMoveend: true })).observe(el);
 
 // ---------- Installation ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
