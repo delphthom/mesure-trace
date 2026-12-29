@@ -56,6 +56,7 @@
   #list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-top: 1px solid #dde4e7; }
   #list li > div { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
   #list small { display: block; }
+  dialog.quick #list, dialog.quick #files { display: none; }
   #files { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 16px; border-top: 1px solid #dde4e7; }
   #fileInfo { flex-basis: 100%; margin: 0; }
   button.confirm, button.confirm:hover { background: #b3243d; border-color: #b3243d; color: #fff; }
@@ -73,6 +74,7 @@
     <button id="move" aria-pressed="false">Déplacer</button>
     <button id="undo">Annuler</button>
     <button id="clear">Effacer</button>
+    <button id="save">Enregistrer</button>
     <button id="library">Mes tracés</button>
     <button id="locate" aria-pressed="false">Ma position</button>
     <button id="install" hidden>Installer</button>
@@ -149,11 +151,11 @@ const addLine = pts => L.polyline(pts, { color: '#d02f4b', weight: 5, opacity: .
 function refresh() {
   const live = current ? length(smooth(current)) : 0;
   $('distance').textContent = format(strokes.reduce((s, p) => s + length(p), live));
-  $('undo').disabled = $('clear').disabled = !strokes.length;
+  $('undo').disabled = $('clear').disabled = $('save').disabled = !strokes.length;
   $('hint').textContent = !drawing
     ? 'Déplacez la carte, puis revenez sur « Tracer ».'
     : strokes.length
-      ? `${strokes.length} trait${strokes.length > 1 ? 's' : ''}. Repartez du bout du dernier trait pour le prolonger.`
+      ? `${traceName ? `« ${traceName} », ` : ''}${strokes.length} trait${strokes.length > 1 ? 's' : ''}. Repartez du bout du dernier trait pour le prolonger.`
       : 'Dessinez sur la carte. Zoomez pour plus de précision.';
 }
 
@@ -225,7 +227,7 @@ window.addEventListener('pointercancel', endPointer);
 // ---------- Boutons ----------
 $('draw').onclick = () => setMode(true);
 $('move').onclick = () => setMode(false);
-$('undo').onclick = () => { strokes.pop(); lines.pop()?.remove(); refresh(); save(); };
+$('undo').onclick = () => { strokes.pop(); lines.pop()?.remove(); if (!strokes.length) traceName = ''; refresh(); save(); };
 $('clear').onclick = () => { strokes.length = 0; traceName = ''; lines.splice(0).forEach(l => l.remove()); refresh(); save(); };
 $('locate').onclick = () => {
   if (!map.hasLayer(here)) return map.locate({ setView: true, maxZoom: 16 });
@@ -328,7 +330,32 @@ function showLibrary() {
   updateSaveForm();
 }
 
-$('library').onclick = () => { $('name').value = traceName; showLibrary(); $('dialog').showModal(); };
+// quick : seulement le nom à saisir, sans la liste
+function openDialog(quick) {
+  $('dialog').classList.toggle('quick', quick);
+  $('dialogTitle').textContent = quick ? 'Enregistrer le tracé' : 'Mes tracés';
+  $('name').value = traceName;
+  showLibrary();
+  $('dialog').showModal();
+  if (quick) $('name').focus();
+}
+
+function storeTrace(name) {
+  const others = readLibrary().filter(t => !sameName(t.name, name));
+  if (!writeLibrary([...others, { name, date: Date.now(), strokes: plain() }])) return false;
+  navigator.storage?.persist?.().catch(() => {});   // demande au navigateur de ne pas purger les tracés
+  traceName = name;
+  refresh(); save();
+  return true;
+}
+const STORE_ERROR = 'Enregistrement impossible : le stockage de cet appareil est plein ou bloqué.';
+
+$('library').onclick = () => openDialog(false);
+$('save').onclick = () => {
+  const known = traceName && readLibrary().some(t => sameName(t.name, traceName));
+  if (!known) return openDialog(true);
+  $('hint').textContent = storeTrace(traceName) ? `« ${traceName} » enregistré.` : STORE_ERROR;
+};
 $('close').onclick = () => $('dialog').close();
 $('dialog').onclick = e => {
   const r = $('dialog').getBoundingClientRect();
@@ -340,15 +367,18 @@ $('saveForm').onsubmit = e => {
   e.preventDefault();
   const name = $('name').value.trim();
   if (!name || !strokes.length) return;
-  const others = readLibrary().filter(t => !sameName(t.name, name));
-  if (!writeLibrary([...others, { name, date: Date.now(), strokes: plain() }])) {
-    $('saveInfo').textContent = "Enregistrement impossible : le stockage de cet appareil est plein ou bloqué.";
+  if (!storeTrace(name)) {
+    $('saveInfo').textContent = STORE_ERROR;
     return;
   }
-  navigator.storage?.persist?.().catch(() => {});   // demande au navigateur de ne pas purger les tracés
-  traceName = name;
-  save(); showLibrary();
-  $('saveInfo').textContent = `« ${name} » enregistré.`;
+  const done = `« ${name} » enregistré.`;
+  if ($('dialog').classList.contains('quick')) {
+    $('dialog').close();
+    $('hint').textContent = done;
+    return;
+  }
+  showLibrary();
+  $('saveInfo').textContent = done;
 };
 
 // ---------- Export et import par fichier ----------
