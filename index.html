@@ -71,17 +71,17 @@ const ign = (layer, format, maxNativeZoom) => L.tileLayer(
   { maxZoom: 20, maxNativeZoom, attribution: '© IGN – Géoplateforme' });
 
 const layers = {
-  'Plan IGN (France)': ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png', 19),
-  'Photo aérienne (France)': ign('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg', 19),
   'OpenStreetMap (monde)': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 20, maxNativeZoom: 19, attribution: '© les contributeurs OpenStreetMap' })
+    maxZoom: 20, maxNativeZoom: 19, attribution: '© les contributeurs OpenStreetMap' }),
+  'Plan IGN (France)': ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png', 19),
+  'Photo aérienne (France)': ign('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg', 19)
 };
 
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(STORE)) || {}; } catch {}
 
 const map = L.map('map', { boxZoom: false }).setView(saved.center || [46.6, 2.4], saved.zoom || 6);
-layers['Plan IGN (France)'].addTo(map);
+layers['OpenStreetMap (monde)'].addTo(map);
 L.control.layers(layers).addTo(map);
 L.control.scale({ imperial: false }).addTo(map);
 
