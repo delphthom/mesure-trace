@@ -69,6 +69,7 @@
   dialog::backdrop { background: rgb(23 37 43 / .5); }
   dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   dialog h2 { margin: 0; font-size: 20px; }
+  #close { display: grid; place-items: center; width: 44px; padding: 0; margin: -10px -10px -10px 0; border: 0; }
   #saveForm { margin: 16px 0 4px; }
   #saveForm div { display: flex; gap: 8px; margin-top: 4px; }
   #saveForm input {
@@ -114,7 +115,9 @@
 <dialog id="dialog" aria-labelledby="dialogTitle">
   <header>
     <h2 id="dialogTitle">Mes tracés</h2>
-    <button id="close">Fermer</button>
+    <button id="close" aria-label="Fermer" title="Fermer">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
   </header>
   <form id="saveForm">
     <label for="name">Nom du tracé en cours</label>
