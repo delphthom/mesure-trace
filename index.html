@@ -40,6 +40,7 @@
   /* Grand écran : tous les boutons sur une ligne. Smartphone : volet à tirer vers le haut. */
   #handle { display: none; }
   #main, #more { display: contents; }
+  #install { order: 1; }   /* en dernier sur grand écran */
   @media (max-width: 600px), (max-height: 500px) {
     #bar { gap: 0 20px; padding-top: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
     #handle { display: block; flex: 1 0 100%; min-height: 28px; padding: 0; border: 0; }
@@ -51,6 +52,7 @@
     #tools { flex: 1 1 320px; display: block; }
     #main, #more { display: grid; gap: 8px; }
     #main { grid-template-columns: repeat(3, 1fr); margin-top: 8px; }
+    #install { width: 100%; margin-top: 8px; }
     #more {
       grid-template-columns: repeat(2, 1fr); height: 0; overflow: hidden; visibility: hidden;
       transition: height .2s ease-out, visibility .2s;
@@ -99,12 +101,12 @@
     <button id="move" aria-pressed="false">Déplacer</button>
     <button id="undo">Annuler</button>
     </div>
+    <button id="install" hidden>Installer</button>
     <div id="more">
     <button id="clear">Effacer</button>
     <button id="save">Enregistrer</button>
     <button id="library">Mes tracés</button>
     <button id="locate" aria-pressed="false">Ma position</button>
-    <button id="install" hidden>Installer</button>
     </div>
   </div>
 </div>
@@ -553,13 +555,16 @@ window.addEventListener('beforeinstallprompt', e => {
 window.addEventListener('appinstalled', () => { $('install').hidden = true; });
 $('install').onclick = async () => {
   if (!installPrompt) {
-    $('hint').textContent = "Touchez Partager, puis « Sur l'écran d'accueil ».";
+    $('hint').textContent = isIOS
+      ? "Touchez Partager, puis « Sur l'écran d'accueil »."
+      : "Ouvrez le menu du navigateur, puis choisissez « Installer l'application ».";
     return;
   }
-  installPrompt.prompt();
-  await installPrompt.userChoice;
-  installPrompt = null;
-  $('install').hidden = true;
+  const prompt = installPrompt;
+  installPrompt = null;                                 // une invite ne sert qu'une fois
+  prompt.prompt();
+  const { outcome } = await prompt.userChoice;
+  if (outcome === 'accepted') $('install').hidden = true;
 };
 </script>
 </body>
