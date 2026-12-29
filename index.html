@@ -40,7 +40,8 @@
   /* Grand écran : tous les boutons sur une ligne. Smartphone : volet à tirer vers le haut. */
   #handle { display: none; }
   #main, #more { display: contents; }
-  #install { order: 1; }   /* en dernier sur grand écran */
+  #install { order: 1; background: #1769d2; border-color: #1769d2; color: #fff; }   /* en dernier sur grand écran */
+  #install:hover { background: #1257b0; }
   @media (max-width: 600px), (max-height: 500px) {
     #bar { gap: 0 20px; padding-top: 0; touch-action: none; -webkit-user-select: none; user-select: none; }
     #handle { display: block; flex: 1 0 100%; min-height: 28px; padding: 0; border: 0; }
@@ -85,6 +86,7 @@
   dialog.quick #list, dialog.quick #files { display: none; }
   #files { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 16px; border-top: 1px solid #dde4e7; }
   #fileInfo { flex-basis: 100%; margin: 0; }
+  button.danger { border-color: #b3243d; color: #b3243d; }   /* plein seulement pour confirmer */
   button.confirm, button.confirm:hover { background: #b3243d; border-color: #b3243d; color: #fff; }
 </style>
 </head>
@@ -350,9 +352,10 @@ function showLibrary() {
     name.textContent = t.name;
     info.textContent = `${format(t.strokes.reduce((s, p) => s + length(p), 0))}, enregistré le ${new Date(t.date).toLocaleDateString('fr-FR')}`;
     text.append(name, info);
+    const remove = actionButton('Supprimer', 'Confirmer', () => true, () => deleteTrace(t));
+    remove.classList.add('danger');
     li.append(text,
-      actionButton('Ouvrir', 'Abandonner le tracé en cours ?', isUnsaved, () => openTrace(t)),
-      actionButton('Supprimer', 'Confirmer', () => true, () => deleteTrace(t)));
+      actionButton('Ouvrir', 'Abandonner le tracé en cours ?', isUnsaved, () => openTrace(t)), remove);
     return li;
   }));
   $('export').disabled = !traces.length;
