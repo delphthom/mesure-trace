@@ -50,12 +50,14 @@
     flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; font: inherit;
     border: 1px solid #9fb0b7; border-radius: 6px;
   }
-  #saveInfo, #list small { font-size: 14px; color: #52646c; }
+  #saveInfo, #fileInfo, #list small { font-size: 14px; color: #52646c; }
   #saveInfo { margin: 6px 0 0; min-height: 20px; }
   #list { list-style: none; margin: 8px 0 0; padding: 0; }
   #list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-top: 1px solid #dde4e7; }
   #list li > div { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
   #list small { display: block; }
+  #files { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 16px; border-top: 1px solid #dde4e7; }
+  #fileInfo { flex-basis: 100%; margin: 0; }
   button.confirm, button.confirm:hover { background: #b3243d; border-color: #b3243d; color: #fff; }
 </style>
 </head>
@@ -91,6 +93,12 @@
     <p id="saveInfo" role="status"></p>
   </form>
   <ul id="list"></ul>
+  <div id="files">
+    <button id="export">Exporter</button>
+    <button id="import">Importer</button>
+    <input id="file" type="file" hidden>
+    <p id="fileInfo" role="status">Exportez vos tracés dans un fichier pour les sauvegarder ou les copier sur un autre appareil.</p>
+  </div>
 </dialog>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
@@ -311,6 +319,7 @@ function showLibrary() {
       actionButton('Supprimer', 'Confirmer', () => true, () => deleteTrace(t)));
     return li;
   }));
+  $('export').disabled = !traces.length;
   if (!traces.length) {
     const li = document.createElement('li');
     li.textContent = 'Aucun tracé enregistré pour le moment.';
@@ -340,6 +349,84 @@ $('saveForm').onsubmit = e => {
   traceName = name;
   save(); showLibrary();
   $('saveInfo').textContent = `« ${name} » enregistré.`;
+};
+
+// ---------- Export et import par fichier ----------
+const FILE_TYPE = 'mesure-trace';
+const count = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+
+$('export').onclick = async () => {
+  const traces = readLibrary();
+  const day = new Date().toLocaleDateString('sv-SE');   // AAAA-MM-JJ
+  const file = new File([JSON.stringify({ type: FILE_TYPE, version: 1, traces })],
+    `mes-traces-${day}.json`, { type: 'application/json' });
+  const done = `${count(traces.length, 'tracé exporté', 'tracés exportés')} dans « ${file.name} ».`;
+  // Sur téléphone, si possible : menu de partage (Drive, Fichiers, e-mail…). Sinon, téléchargement.
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      $('fileInfo').textContent = done;
+      return;
+    } catch (err) {
+      if (err.name === 'AbortError') return;            // partage annulé
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  $('fileInfo').textContent = done + ' Cherchez-le dans vos téléchargements.';
+};
+
+const validPoint = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)
+  && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 540;
+const validTrace = t => t && typeof t.name === 'string' && t.name.trim()
+  && Number.isFinite(t.date) && Math.abs(t.date) <= 8.64e15
+  && Array.isArray(t.strokes) && t.strokes.length
+  && t.strokes.every(s => Array.isArray(s) && s.length > 1 && s.every(validPoint));
+
+// Ajoute les tracés du fichier sans jamais écraser ceux de l'appareil.
+function mergeTraces(existing, incoming) {
+  const result = [...existing];
+  let added = 0, renamed = 0;
+  for (const t of incoming) {
+    const shape = JSON.stringify(t.strokes), base = t.name.trim().slice(0, 80);
+    if (result.some(r => (r.date === t.date || sameName(r.name, base)) && JSON.stringify(r.strokes) === shape)) continue;
+    let name = base;
+    for (let n = 2; result.some(r => sameName(r.name, name)); n++) name = `${base.slice(0, 74)} (${n})`;
+    if (name !== base) renamed++;
+    result.push({ name, date: t.date, strokes: t.strokes });
+    added++;
+  }
+  return { result, added, renamed };
+}
+
+$('import').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const file = $('file').files[0];
+  $('file').value = '';                                 // permet de rechoisir le même fichier
+  if (!file) return;
+  let data = null;
+  try { if (file.size < 2e7) data = JSON.parse(await file.text()); } catch {}
+  if (data?.type !== FILE_TYPE || !Array.isArray(data.traces)) {
+    $('fileInfo').textContent = "Ce fichier ne vient pas de l'export de cette application. Rien n'a été importé.";
+    return;
+  }
+  const valid = data.traces.filter(validTrace), bad = data.traces.length - valid.length;
+  const { result, added, renamed } = mergeTraces(readLibrary(), valid);
+  if (added && !writeLibrary(result)) {
+    $('fileInfo').textContent = "Import impossible : le stockage de cet appareil est plein ou bloqué. Rien n'a été importé.";
+    return;
+  }
+  showLibrary();
+  const same = valid.length - added;
+  $('fileInfo').textContent = [
+    added ? count(added, 'tracé importé', 'tracés importés') : 'Aucun nouveau tracé',
+    renamed && count(renamed, 'renommé car son nom existait déjà', 'renommés car leur nom existait déjà'),
+    same && count(same, 'déjà présent', 'déjà présents'),
+    bad && count(bad, 'illisible, ignoré', 'illisibles, ignorés')
+  ].filter(Boolean).join(', ') + '.';
 };
 
 strokes.forEach(s => lines.push(addLine(s)));
