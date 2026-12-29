@@ -37,6 +37,26 @@
   button:disabled { opacity: .45; cursor: default; }
   button:focus-visible { outline: 3px solid #e0912f; outline-offset: 1px; }
   button[aria-pressed="true"], button[aria-pressed="true"]:hover { background: #0b5563; border-color: #0b5563; color: #fff; }
+  dialog {
+    width: min(480px, calc(100vw - 24px)); max-height: 85dvh; padding: 20px;
+    border: 0; border-radius: 10px; color: inherit;
+  }
+  dialog::backdrop { background: rgb(23 37 43 / .5); }
+  dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  dialog h2 { margin: 0; font-size: 20px; }
+  #saveForm { margin: 16px 0 4px; }
+  #saveForm div { display: flex; gap: 8px; margin-top: 4px; }
+  #saveForm input {
+    flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; font: inherit;
+    border: 1px solid #9fb0b7; border-radius: 6px;
+  }
+  #saveInfo, #list small { font-size: 14px; color: #52646c; }
+  #saveInfo { margin: 6px 0 0; min-height: 20px; }
+  #list { list-style: none; margin: 8px 0 0; padding: 0; }
+  #list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-top: 1px solid #dde4e7; }
+  #list li > div { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+  #list small { display: block; }
+  button.confirm, button.confirm:hover { background: #b3243d; border-color: #b3243d; color: #fff; }
 </style>
 </head>
 <body>
@@ -51,10 +71,27 @@
     <button id="move" aria-pressed="false">Déplacer</button>
     <button id="undo">Annuler</button>
     <button id="clear">Effacer</button>
+    <button id="library">Mes tracés</button>
     <button id="locate" aria-pressed="false">Ma position</button>
     <button id="install" hidden>Installer</button>
   </div>
 </div>
+
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <header>
+    <h2 id="dialogTitle">Mes tracés</h2>
+    <button id="close">Fermer</button>
+  </header>
+  <form id="saveForm">
+    <label for="name">Nom du tracé en cours</label>
+    <div>
+      <input id="name" maxlength="80" autocomplete="off" required>
+      <button id="saveButton">Enregistrer</button>
+    </div>
+    <p id="saveInfo" role="status"></p>
+  </form>
+  <ul id="list"></ul>
+</dialog>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
   integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
@@ -88,6 +125,7 @@ L.control.scale({ imperial: false }).addTo(map);
 // ---------- Mesure ----------
 const strokes = (saved.strokes || []).map(pts => pts.map(p => L.latLng(p)));
 const lines = [];
+let traceName = saved.name || '';   // nom du tracé enregistré en cours d'affichage
 let current = null, currentLine = null, pointerId = null, drawing = true;
 const touches = new Set();
 
@@ -111,11 +149,11 @@ function refresh() {
       : 'Dessinez sur la carte. Zoomez pour plus de précision.';
 }
 
+const plain = () => strokes.map(s => s.map(p => [p.lat, p.lng]));
 function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify({
-      center: map.getCenter(), zoom: map.getZoom(),
-      strokes: strokes.map(s => s.map(p => [p.lat, p.lng]))
+      center: map.getCenter(), zoom: map.getZoom(), name: traceName, strokes: plain()
     }));
   } catch {}
 }
@@ -180,7 +218,7 @@ window.addEventListener('pointercancel', endPointer);
 $('draw').onclick = () => setMode(true);
 $('move').onclick = () => setMode(false);
 $('undo').onclick = () => { strokes.pop(); lines.pop()?.remove(); refresh(); save(); };
-$('clear').onclick = () => { strokes.length = 0; lines.splice(0).forEach(l => l.remove()); refresh(); save(); };
+$('clear').onclick = () => { strokes.length = 0; traceName = ''; lines.splice(0).forEach(l => l.remove()); refresh(); save(); };
 $('locate').onclick = () => {
   if (!map.hasLayer(here)) return map.locate({ setView: true, maxZoom: 16 });
   here.remove();
@@ -203,6 +241,106 @@ map.on('locationfound', e => {
 });
 map.on('locationerror', () => { $('hint').textContent = "Position indisponible : autorisez la localisation dans le navigateur."; });
 map.on('moveend', save);
+
+// ---------- Tracés nommés (gardés sur cet appareil) ----------
+const LIBRARY = 'mesure-trace-enregistres';
+const readLibrary = () => { try { return JSON.parse(localStorage.getItem(LIBRARY)) || []; } catch { return []; } };
+function writeLibrary(traces) {
+  try { localStorage.setItem(LIBRARY, JSON.stringify(traces)); return true; } catch { return false; }
+}
+const sameName = (a, b) => a.trim().toLocaleLowerCase('fr') === b.trim().toLocaleLowerCase('fr');
+const isUnsaved = () => {
+  const now = JSON.stringify(plain());
+  return strokes.length > 0 && !readLibrary().some(t => JSON.stringify(t.strokes) === now);
+};
+
+// Bouton qui demande un second clic avant d'agir, si nécessaire.
+function actionButton(label, confirmLabel, needsConfirm, action) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  const reset = () => { b.textContent = label; b.classList.remove('confirm'); };
+  b.onblur = reset;
+  b.onclick = () => {
+    if (!needsConfirm() || b.classList.contains('confirm')) return action();
+    b.textContent = confirmLabel;
+    b.classList.add('confirm');
+    b.focus();
+  };
+  return b;
+}
+
+function openTrace(trace) {
+  strokes.length = 0;
+  lines.splice(0).forEach(l => l.remove());
+  trace.strokes.forEach(s => {
+    const pts = s.map(p => L.latLng(p));
+    strokes.push(pts);
+    lines.push(addLine(pts));
+  });
+  traceName = trace.name;
+  $('dialog').close();
+  map.fitBounds(L.latLngBounds(strokes.flat()), { padding: [40, 40], maxZoom: 17 });
+  refresh(); save();
+  $('hint').textContent = `Tracé « ${trace.name} » ouvert.`;
+}
+
+function deleteTrace(trace) {
+  const ok = writeLibrary(readLibrary().filter(t => !sameName(t.name, trace.name)));
+  showLibrary();
+  $('saveInfo').textContent = ok ? `« ${trace.name} » supprimé.` : 'Suppression impossible sur cet appareil.';
+}
+
+function updateSaveForm() {
+  const exists = readLibrary().some(t => sameName(t.name, $('name').value));
+  $('name').disabled = $('saveButton').disabled = !strokes.length;
+  $('saveButton').textContent = exists ? 'Remplacer' : 'Enregistrer';
+  $('saveInfo').textContent = !strokes.length ? "Dessinez d'abord un tracé pour pouvoir l'enregistrer."
+    : exists ? 'Un tracé porte déjà ce nom : il sera remplacé.' : '';
+}
+
+function showLibrary() {
+  const traces = readLibrary().sort((a, b) => b.date - a.date);
+  $('list').replaceChildren(...traces.map(t => {
+    const li = document.createElement('li'), text = document.createElement('div');
+    const name = document.createElement('strong'), info = document.createElement('small');
+    name.textContent = t.name;
+    info.textContent = `${format(t.strokes.reduce((s, p) => s + length(p), 0))}, enregistré le ${new Date(t.date).toLocaleDateString('fr-FR')}`;
+    text.append(name, info);
+    li.append(text,
+      actionButton('Ouvrir', 'Abandonner le tracé en cours ?', isUnsaved, () => openTrace(t)),
+      actionButton('Supprimer', 'Confirmer', () => true, () => deleteTrace(t)));
+    return li;
+  }));
+  if (!traces.length) {
+    const li = document.createElement('li');
+    li.textContent = 'Aucun tracé enregistré pour le moment.';
+    $('list').append(li);
+  }
+  updateSaveForm();
+}
+
+$('library').onclick = () => { $('name').value = traceName; showLibrary(); $('dialog').showModal(); };
+$('close').onclick = () => $('dialog').close();
+$('dialog').onclick = e => {
+  const r = $('dialog').getBoundingClientRect();
+  const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  if (e.target === $('dialog') && outside) $('dialog').close();
+};
+$('name').oninput = updateSaveForm;
+$('saveForm').onsubmit = e => {
+  e.preventDefault();
+  const name = $('name').value.trim();
+  if (!name || !strokes.length) return;
+  const others = readLibrary().filter(t => !sameName(t.name, name));
+  if (!writeLibrary([...others, { name, date: Date.now(), strokes: plain() }])) {
+    $('saveInfo').textContent = "Enregistrement impossible : le stockage de cet appareil est plein ou bloqué.";
+    return;
+  }
+  navigator.storage?.persist?.().catch(() => {});   // demande au navigateur de ne pas purger les tracés
+  traceName = name;
+  save(); showLibrary();
+  $('saveInfo').textContent = `« ${name} » enregistré.`;
+};
 
 strokes.forEach(s => lines.push(addLine(s)));
 setMode(true);
