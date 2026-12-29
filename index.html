@@ -98,7 +98,8 @@
   <div id="files">
     <button id="export">Exporter</button>
     <button id="import">Importer</button>
-    <input id="file" type="file" hidden>
+    <!-- Sans accept, Android ne propose que photos et appareil photo. Drive peut donner un type générique au .json. -->
+    <input id="file" type="file" accept=".json,application/json,text/plain,application/octet-stream" hidden>
     <p id="fileInfo" role="status">Exportez vos tracés dans un fichier pour les sauvegarder ou les copier sur un autre appareil.</p>
   </div>
 </dialog>
