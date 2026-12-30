@@ -183,7 +183,11 @@ try { saved = JSON.parse(localStorage.getItem(STORE)) || {}; } catch {}
 
 const map = L.map('map', { boxZoom: false }).setView(saved.center || [46.6, 2.4], saved.zoom || 6);
 layers['OpenStreetMap (monde)'].addTo(map);
-L.control.layers(layers).addTo(map);
+const layerMenu = L.control.layers(layers).addTo(map);
+// Referme le menu dès qu'un fond est choisi, même si c'est celui déjà affiché.
+layerMenu.getContainer().addEventListener('click', e => {
+  if (e.target.matches('input') && !e.defaultPrevented) layerMenu.collapse();
+});
 L.control.scale({ imperial: false }).addTo(map);
 
 // ---------- Mesure ----------
