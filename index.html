@@ -71,7 +71,9 @@
   dialog::backdrop { background: rgb(23 37 43 / .5); }
   dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   dialog h2 { margin: 0; font-size: 20px; }
-  #close { display: grid; place-items: center; width: 44px; padding: 0; margin: -10px -10px -10px 0; border: 0; }
+  .close { display: grid; place-items: center; width: 44px; padding: 0; margin: -10px -10px -10px 0; border: 0; }
+  #locateHelp ol { margin: 0 0 20px; padding-left: 22px; }
+  #locateHelp li { margin-top: 8px; }
   #saveForm { margin: 16px 0 4px; }
   #saveForm div { display: flex; gap: 8px; margin-top: 4px; }
   #saveForm input {
@@ -118,7 +120,7 @@
 <dialog id="dialog" aria-labelledby="dialogTitle">
   <header>
     <h2 id="dialogTitle">Mes tracés</h2>
-    <button id="close" aria-label="Fermer" title="Fermer">
+    <button id="close" class="close" aria-label="Fermer" title="Fermer">
       <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     </button>
   </header>
@@ -138,6 +140,21 @@
     <input id="file" type="file" accept=".json,application/json,text/plain,application/octet-stream" hidden>
     <p id="fileInfo" role="status">Exportez vos tracés dans un fichier pour les sauvegarder ou les copier sur un autre appareil.</p>
   </div>
+</dialog>
+
+<dialog id="locateHelp" aria-labelledby="locateTitle">
+  <header>
+    <h2 id="locateTitle">Position indisponible</h2>
+    <button id="locateClose" class="close" aria-label="Fermer" title="Fermer">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </header>
+  <p id="locateReason"></p>
+  <ol>
+    <li>Activez la localisation dans les réglages de votre appareil.</li>
+    <li>Si le navigateur vous le demande, autorisez l'accès à votre position. Si vous l'aviez refusé, changez ce choix dans les autorisations du site.</li>
+  </ol>
+  <button id="locateRetry">Réessayer</button>
 </dialog>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
@@ -267,7 +284,8 @@ $('move').onclick = () => setMode(false);
 $('undo').onclick = () => { strokes.pop(); lines.pop()?.remove(); if (!strokes.length) traceName = ''; refresh(); save(); };
 $('clear').onclick = () => { strokes.length = 0; traceName = ''; lines.splice(0).forEach(l => l.remove()); refresh(); save(); };
 $('locate').onclick = () => {
-  if (!map.hasLayer(here)) return map.locate({ setView: true, maxZoom: 16 });
+  if (!map.hasLayer(here)) return startLocate();
+  setSheet(false);
   here.remove();
   $('locate').setAttribute('aria-pressed', false);
   refresh();
@@ -278,7 +296,38 @@ const here = L.layerGroup([
   L.circle([0, 0], { radius: 1, color: '#1769d2', weight: 1, fillOpacity: .15, interactive: false }),
   L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#1769d2', fillOpacity: 1, interactive: false })
 ]);
+let locateTimer = null;   // non nul : recherche en cours
+function startLocate() {
+  if (locateTimer) return;
+  $('hint').textContent = 'Recherche de votre position…';
+  // Secours si le navigateur ne répond pas du tout, sauf s'il attend le choix de l'utilisateur.
+  locateTimer = setTimeout(async () => {
+    const state = await navigator.permissions?.query({ name: 'geolocation' }).then(p => p.state, () => '');
+    if (locateTimer && state !== 'prompt') locateFailed(3);
+    locateTimer = null;
+  }, 15000);
+  map.locate({ setView: true, maxZoom: 16 });
+}
+function endLocate() {
+  clearTimeout(locateTimer);
+  locateTimer = null;
+  setSheet(false);
+}
+// Chrome ne repropose pas toujours d'activer la localisation après un refus : l'expliquer ici.
+function locateFailed(code) {
+  endLocate();
+  refresh();
+  $('locateReason').textContent = code === 1 ? "L'accès à votre position est désactivé ou refusé."
+    : code === 3 ? "Votre appareil n'a pas donné sa position à temps."
+    : "Votre appareil n'arrive pas à déterminer sa position.";
+  if (!$('locateHelp').open) $('locateHelp').showModal();
+}
+$('locateClose').onclick = () => $('locateHelp').close();
+$('locateRetry').onclick = () => { $('locateHelp').close(); startLocate(); };
+
 map.on('locationfound', e => {
+  endLocate();
+  $('locateHelp').close();
   const [area, dot] = here.getLayers();
   area.setLatLng(e.latlng).setRadius(e.accuracy);
   dot.setLatLng(e.latlng);
@@ -286,7 +335,7 @@ map.on('locationfound', e => {
   $('locate').setAttribute('aria-pressed', true);
   $('hint').textContent = `Vous êtes ici, à ${format(e.accuracy)} près.`;
 });
-map.on('locationerror', () => { $('hint').textContent = "Position indisponible : autorisez la localisation dans le navigateur."; });
+map.on('locationerror', e => locateFailed(e.code));
 map.on('moveend', save);
 
 // ---------- Tracés nommés (gardés sur cet appareil) ----------
@@ -511,7 +560,8 @@ function setSheet(open) {
   $('handle').setAttribute('aria-expanded', open);
 }
 $('handle').onclick = () => setSheet(!bar.classList.contains('open'));
-$('more').addEventListener('click', e => { if (e.target.closest('button')) setSheet(false); });
+// « Ma position » referme le volet elle-même, une fois la réponse connue.
+$('more').addEventListener('click', e => { if (e.target.closest('button:not(#locate)')) setSheet(false); });
 
 bar.addEventListener('pointerdown', e => {
   dragged = false;
